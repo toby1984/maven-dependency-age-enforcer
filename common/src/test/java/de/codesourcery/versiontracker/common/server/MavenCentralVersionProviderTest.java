@@ -67,6 +67,9 @@ public class MavenCentralVersionProviderTest {
      */
     private static final int PAGING_TEST_ROWS = 5;
 
+    /** matches the <code>&lt;lastUpdated&gt;20210301214036&lt;/lastUpdated&gt;</code> value written by {@link #stubMetaData(Artifact, String...)} */
+    private static final ZonedDateTime METADATA_LAST_UPDATED = ZonedDateTime.of( 2021, 3, 1, 21, 40, 36, 0, ZoneId.of( "UTC" ) );
+
     private static final String BULK_REST_URL =
         "/select?q=g%3Aorg.apache.commons+AND+a%3Acommons-lang3&core=gav&rows=" + ROWS + "&wt=json";
 
@@ -164,14 +167,64 @@ public class MavenCentralVersionProviderTest {
 
         final VersionInfo info = newVersionInfo();
         stubMetaData( info.artifact, "3.9", "3.10", "3.11", "3.12.0" );
-        // matches the <lastUpdated>20210301214036</lastUpdated> value written by stubMetaData()
-        info.lastRepositoryUpdate = ZonedDateTime.of( 2021, 3, 1, 21, 40, 36, 0, ZoneId.of( "UTC" ) );
+        List.of( "3.9", "3.10", "3.11", "3.12.0" ).forEach( v -> info.versions.add( new Version( v, ZonedDateTime.now() ) ) );
+        info.lastRepositoryUpdate = METADATA_LAST_UPDATED;
+        info.nextBackgroundUpdate = ZonedDateTime.now().minusDays( 1 );
 
         final IVersionProvider.UpdateResult result = newProvider( webServer ).update( info, false );
 
         assertThat( result ).isEqualTo( IVersionProvider.UpdateResult.NO_CHANGES_ON_SERVER );
         assertThat( info.lastSuccessDate ).isNotNull();
+        assertThat( info.nextBackgroundUpdate ).isNull();
         verify( 0, getRequestedFor( urlPathEqualTo( "/select" ) ) );
+    }
+
+    /**
+     * The Solr index lags behind repo1: a version listed in maven-metadata.xml that Solr does not know yet
+     * must be kept without a release date instead of being dropped.
+     */
+    @Test
+    public void testVersionNotIndexedBySolrYetIsKeptWithoutReleaseDate(WireMockRuntimeInfo webServer) throws IOException {
+
+        final VersionInfo info = newVersionInfo();
+        stubMetaData( info.artifact, "3.11", "3.12.0" );
+        stubFor( get( singleVersionRestURL( "3.11" ) ).willReturn( ok( singleVersionJSONResponse( "3.11", TIMESTAMP_3_11 ) ) ) );
+        stubFor( get( singleVersionRestURL( "3.12.0" ) ).willReturn( ok( EMPTY_JSON_RESPONSE ) ) );
+
+        final IVersionProvider.UpdateResult result = newProvider( webServer ).update( info, false );
+
+        assertThat( result ).isEqualTo( IVersionProvider.UpdateResult.UPDATED );
+        assertReleaseDate( info, "3.11", TIMESTAMP_3_11 );
+        assertThat( info.getVersion( "3.12.0" ) ).hasValueSatisfying( v -> {
+            assertThat( v.hasReleaseDate() ).isFalse();
+            assertThat( v.firstSeenByServer ).isNotNull();
+        } );
+        assertThat( info.latestReleaseVersion ).isSameAs( info.getVersion( "3.12.0" ).get() );
+    }
+
+    /**
+     * Versions without a release date must be queried again even if maven-metadata.xml did not change.
+     * This also repairs entries stored before versions unknown to Solr were kept, where the latest
+     * release is missing from the version list altogether.
+     */
+    @Test
+    public void testUnchangedMetaDataStillQueriesVersionsWithoutReleaseDate(WireMockRuntimeInfo webServer) throws IOException {
+
+        final VersionInfo info = newVersionInfo();
+        stubMetaData( info.artifact, "3.11", "3.12.0" );
+        info.versions.add( new Version( "3.11", Instant.ofEpochMilli( TIMESTAMP_3_11 ).atZone( ZoneId.systemDefault() ) ) );
+        info.latestReleaseVersion = new Version( "3.12.0", null );
+        info.lastRepositoryUpdate = METADATA_LAST_UPDATED;
+        final String url3120 = singleVersionRestURL( "3.12.0" );
+        stubFor( get( url3120 ).willReturn( ok( singleVersionJSONResponse( "3.12.0", TIMESTAMP_3_12_0 ) ) ) );
+
+        final IVersionProvider.UpdateResult result = newProvider( webServer ).update( info, false );
+
+        assertThat( result ).isEqualTo( IVersionProvider.UpdateResult.UPDATED );
+        assertReleaseDate( info, "3.12.0", TIMESTAMP_3_12_0 );
+        assertThat( info.latestReleaseVersion ).isSameAs( info.getVersion( "3.12.0" ).get() );
+        verify( 1, getRequestedFor( urlPathEqualTo( "/select" ) ) );
+        verify( getRequestedFor( urlEqualTo( url3120 ) ) );
     }
 
     @Test
@@ -314,9 +367,12 @@ public class MavenCentralVersionProviderTest {
 
         assertThat( info.lastFailureDate ).isNotNull();
         assertThat( info.lastSuccessDate ).isNull();
-        assertThat( info.versions ).hasSize( 5 );
+        assertThat( info.versions ).hasSize( 8 );
         for ( int i = 1 ; i <= 5 ; i++ ) {
             assertReleaseDate( info, "1.0." + i, timestampOf( i ) );
+        }
+        for ( int i = 6 ; i <= 8 ; i++ ) {
+            assertThat( info.getVersion( "1.0." + i ) ).hasValueSatisfying( v -> assertThat( v.hasReleaseDate() ).isFalse() );
         }
     }
 
@@ -410,6 +466,9 @@ public class MavenCentralVersionProviderTest {
         return """
 {"responseHeader":{"status":0},"response":{"numFound":%d,"start":0,"docs":[%s]}}""".formatted( numFound, docs );
     }
+
+    private static final String EMPTY_JSON_RESPONSE = """
+{"responseHeader":{"status":0},"response":{"numFound":0,"start":0,"docs":[]}}""";
 
     private static String singleVersionRestURL(String version) {
         return "/select?q=g%3Aorg.apache.commons+AND+a%3Acommons-lang3+AND+v%3A" + version + "&rows=" + ROWS + "&wt=json";

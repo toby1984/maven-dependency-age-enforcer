@@ -379,17 +379,6 @@ public class MavenCentralVersionProvider implements IVersionProvider
                 final ZonedDateTime lastChangeDate = ZonedDateTime.parse( lastChangeString, DATE_FORMATTER);
                 final ZonedDateTime previousUpdate = info.lastRepositoryUpdate;
 
-                if ( previousUpdate != null && previousUpdate.equals( lastChangeDate ) ) {
-                    if ( ! force ) {
-                        LOG.debug( "update(): No changes on server.");
-                        info.lastSuccessDate = ZonedDateTime.now();
-                        return UpdateResult.NO_CHANGES_ON_SERVER;
-                    }
-                    LOG.debug( "update(): Forced artifact update" );
-                } else {
-                    LOG.debug( "update(): Artifact index XML changed on server" );
-                }
-
                 // get all version numbers from maven-metadata.xml
                 // Since we're talking to Maven Central and Sonatype does not allow uploading
                 // SNAPSHOT versions of artifacts, that list is
@@ -409,6 +398,20 @@ public class MavenCentralVersionProvider implements IVersionProvider
                     if ( knownVersion == null || ! knownVersion.hasReleaseDate() ) {
                         versionsWithoutReleaseDate.add( version );
                     }
+                }
+
+                if ( previousUpdate != null && previousUpdate.equals( lastChangeDate ) ) {
+                    // An unchanged maven-metadata.xml is no reason to skip versions we still lack a
+                    // release date for: the Solr index lags behind repo1, so it may know them by now.
+                    if ( ! force && versionsWithoutReleaseDate.isEmpty() ) {
+                        LOG.debug( "update(): No changes on server.");
+                        info.lastSuccessDate = ZonedDateTime.now();
+                        info.nextBackgroundUpdate = null;
+                        return UpdateResult.NO_CHANGES_ON_SERVER;
+                    }
+                    LOG.debug( "update(): {} artifact update", force ? "Forced" : "Retrying versions without release date," );
+                } else {
+                    LOG.debug( "update(): Artifact index XML changed on server" );
                 }
 
                 // get all versions
@@ -444,6 +447,11 @@ public class MavenCentralVersionProvider implements IVersionProvider
                         info.addVersion(versionFromServer);
                     }
                 }
+
+                // Keep versions that Solr has not indexed yet (without a release date) instead of dropping
+                // them, so clients still see them and later updates retry fetching their release date.
+                final ZonedDateTime now = ZonedDateTime.now();
+                versionsWithoutReleaseDate.forEach( v -> info.addVersion( new Version( v, null, now ) ) );
 
                 final String latestSnapshotVersion = readString(expr.latestSnapshot, document );
                 if ( StringUtils.isNotBlank( latestSnapshotVersion ) ) {
