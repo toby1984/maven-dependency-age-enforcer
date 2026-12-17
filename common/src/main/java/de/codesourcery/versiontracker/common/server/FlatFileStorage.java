@@ -260,7 +260,7 @@ public class FlatFileStorage implements IVersionStorage
 	}
 
 	public static void main(String[] args) throws IOException {
-		final String in = "/home/tobi/tmp/versiontracker/artifacts.json.binary";
+		final String in = "/home/tgierke/intellij_workspace/maven-dependency-age-enforcer/artifacts.json.binary";
 		final String out = in + ".txt";
 		dumpToFile( new File( in ), new File( out ), guessFileType( new File( in ) ).orElseThrow() );
 	}
@@ -310,6 +310,7 @@ public class FlatFileStorage implements IVersionStorage
 				}
 			}
 
+			buffer.append( "nextBackgroundUpdate: " ).append( printDate( i.nextBackgroundUpdate ) ).append("\n");
 			buffer.append( "lastRequestDate: " ).append( printDate( i.lastRequestDate ) ).append("\n");
 			buffer.append( "creationDate: " ).append( printDate( i.creationDate ) ).append("\n");
 			buffer.append( "lastSuccessDate: " ).append( printDate( i.lastSuccessDate ) ).append("\n");
