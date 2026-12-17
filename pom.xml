@@ -413,20 +413,29 @@
           </configuration>
         </plugin>
         <plugin>
-          <groupId>com.mycila.maven-license-plugin</groupId>
-          <artifactId>maven-license-plugin</artifactId>
-          <version>1.10.b1</version>
+          <groupId>com.mycila</groupId>
+          <artifactId>license-maven-plugin</artifactId>
+          <version>5.1.2</version>
           <configuration>
-            <header>etc/license_header.txt</header>
             <quiet>false</quiet>
             <failIfMissing>true</failIfMissing>
-            <basedir>${basedir}/src</basedir>
-            <excludes>
-              <exclude>**/*.xml</exclude>
-              <exclude>**/module-info.java/</exclude>
-              <exclude>**/.xsd</exclude>
-              <exclude>**/.properties</exclude>
-            </excludes>
+            <strictCheck>false</strictCheck>
+            <defaultBasedir>${basedir}/src</defaultBasedir>
+            <mapping>
+              <!-- source files use /** ... */ headers, the plugin defaults to /* ... */ for Java -->
+              <java>JAVADOC_STYLE</java>
+            </mapping>
+            <licenseSets>
+              <licenseSet>
+                <header>${project.parent.basedir}/etc/license_header.txt</header>
+                <excludes>
+                  <exclude>**/*.xml</exclude>
+                  <exclude>**/module-info.java/</exclude>
+                  <exclude>**/.xsd</exclude>
+                  <exclude>**/.properties</exclude>
+                </excludes>
+              </licenseSet>
+            </licenseSets>
           </configuration>
           <executions>
             <execution>
@@ -483,8 +492,8 @@
     </pluginManagement>
     <plugins>
       <plugin>
-        <groupId>com.mycila.maven-license-plugin</groupId>
-        <artifactId>maven-license-plugin</artifactId>
+        <groupId>com.mycila</groupId>
+        <artifactId>license-maven-plugin</artifactId>
         <inherited>false</inherited>
         <configuration>
           <skip>true</skip>
