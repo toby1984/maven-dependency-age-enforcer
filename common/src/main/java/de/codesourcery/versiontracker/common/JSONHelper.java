@@ -91,7 +91,6 @@ public class JSONHelper
 			@Override
 			public void serialize(ClientVersion value, JsonGenerator generator, SerializerProvider provider) throws IOException
 			{
-				generator.writeFieldName("clientVersion");
 				generator.writeString( value.versionString );
 			}
 		} );
